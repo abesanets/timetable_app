@@ -1,5 +1,10 @@
 package com.example.schedule.features.schedule.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,21 +21,26 @@ import com.example.schedule.data.models.DaySchedule
 import com.example.schedule.data.models.Lesson
 import com.example.schedule.data.models.Schedule
 import com.example.schedule.features.schedule.utils.ScheduleUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+
+private val DAY_DATE_REGEX = Regex("""\d{2}\.\d{2}\.\d{4}""")
 
 @Composable
 fun ScheduleList(
     schedule: Schedule,
+    fullSchedule: Schedule? = null,
+    selectedSubgroup: Int = 0,
     onLessonClick: (String, Lesson) -> Unit = { _, _ -> }
 ) {
     // Состояние для принудительного обновления каждую минуту
     var refreshTrigger by remember { mutableStateOf(0) }
-    
-    // Обновляем каждую минуту для корректного отображения активного дня
+
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(60000)
+            delay(60000)
             refreshTrigger++
         }
     }
@@ -38,23 +48,40 @@ fun ScheduleList(
     val building = remember(schedule.group) {
         BuildingUtils.getBuildingForGroup(schedule.group)
     }
-    
-    // Вычисляем индекс активного дня
-    val displayIndex = remember(schedule, refreshTrigger, building) { 
-        ScheduleUtils.findTodayIndex(schedule.days, building) 
+
+    val todayString = remember(refreshTrigger) {
+        SimpleDateFormat("dd.MM.yyyy", Locale("ru")).format(Calendar.getInstance().time)
     }
-    
+
+    // Вычисляем индекс активного дня
+    val displayIndex = remember(schedule, refreshTrigger, building) {
+        ScheduleUtils.findTodayIndex(schedule.days, building)
+    }
+
     // Вычисляем, показываем ли мы "следующий" день
     val showingNext = remember(schedule, displayIndex, refreshTrigger) {
         ScheduleUtils.isShowingNextDay(schedule.days, displayIndex)
     }
-    
-    // Используем стандартный rememberLazyListState, чтобы не терять состояние при рекомпозиции
+
+    // Ключ структуры расписания (не меняется при переключении подгрупп)
+    val scheduleStructureKey = remember(schedule.group, schedule.days.size, schedule.days.firstOrNull()?.dayDate) {
+        "${schedule.group}_${schedule.days.size}_${schedule.days.firstOrNull()?.dayDate}"
+    }
+
+    val fullDaysByDate = remember(fullSchedule) {
+        fullSchedule?.days?.associateBy { it.dayDate }.orEmpty()
+    }
+
     val listState = rememberLazyListState()
-    
-    // Флаг для первоначальной прокрутки
-    var hasInitialScrolled by remember(schedule.group) { mutableStateOf(false) }
-    
+    var hasInitialScrolled by remember(scheduleStructureKey) { mutableStateOf(false) }
+
+    // Флаг завершения каскадного входа, чтобы при дальнейшем скролле карточки не задерживались
+    var entranceCompleted by remember(scheduleStructureKey) { mutableStateOf(false) }
+    LaunchedEffect(scheduleStructureKey) {
+        delay(420)
+        entranceCompleted = true
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -79,33 +106,31 @@ fun ScheduleList(
             maxOf(0.dp, availableHeight - totalContentHeight)
         }
 
-        // Если все расписание меньше высоты экрана, центрируем его по вертикали через паддинги
         val dynamicTopPadding = topPadding + (extraSpace / 2)
         val dynamicBottomPadding = bottomPadding + (extraSpace / 2)
 
-        // Нижний спейсер для возможности прокрутки последнего дня в центр экрана
         val bottomSpacerHeight = remember(availableHeight, extraSpace) {
             if (extraSpace > 0.dp) 0.dp else availableHeight / 2
         }
 
-        // Прокрутка к активному дню с центрированием по вертикали
-        LaunchedEffect(schedule, displayIndex, availableHeight, extraSpace) {
+        // Автоскролл срабатывает только при открытии/смене расписания, а не при смене подгруппы
+        LaunchedEffect(scheduleStructureKey, availableHeight) {
             if (displayIndex in schedule.days.indices && extraSpace <= 0.dp) {
                 val targetCenter = availableHeight / 2
                 val activeDayHeight = estimateDayHeight(schedule.days[displayIndex])
                 val targetTop = maxOf(0.dp, targetCenter - (activeDayHeight / 2))
-                
+
                 var distanceToItem = 0.dp
                 for (i in 0 until displayIndex) {
                     distanceToItem += estimateDayHeight(schedule.days[i]) + 16.dp
                 }
-                
+
                 val targetScrollDp = maxOf(0.dp, distanceToItem - targetTop)
-                
+
                 var accumulated = 0.dp
                 var scrollIndex = 0
                 var scrollOffsetDp = 0.dp
-                
+
                 for (i in schedule.days.indices) {
                     val itemH = estimateDayHeight(schedule.days[i]) + 16.dp
                     if (accumulated + itemH > targetScrollDp) {
@@ -115,18 +140,18 @@ fun ScheduleList(
                     }
                     accumulated += itemH
                 }
-                
+
                 val scrollOffsetPx = with(density) { scrollOffsetDp.roundToPx() }
-                
+
                 if (!hasInitialScrolled) {
                     listState.scrollToItem(scrollIndex, scrollOffsetPx)
                     hasInitialScrolled = true
                 } else {
                     listState.animateScrollToItem(scrollIndex, scrollOffsetPx)
                 }
-                
-                // Точная подгонка по пикселям после рендера элементов
-                kotlinx.coroutines.delay(80)
+
+                // Точная подгонка по пикселям после первого рендера
+                delay(60)
                 val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == displayIndex }
                 if (visibleItem != null) {
                     val viewportHeight = listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset
@@ -156,29 +181,33 @@ fun ScheduleList(
                 key = { _, day -> day.dayDate },
                 contentType = { _, _ -> "day" }
             ) { index, day ->
-                // Определяем, является ли этот день сегодняшним для подсветки
-                val today = Calendar.getInstance()
-                val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale("ru"))
-                val todayString = dateFormat.format(today.time)
-                
-                // Извлекаем чистую дату для сравнения
-                val dateRegex = Regex("""\d{2}\.\d{2}\.\d{4}""")
-                val dayDateStr = dateRegex.find(day.dayDate)?.value ?: day.dayDate.substringAfter(",").trim()
-                
+                val dayDateStr = remember(day.dayDate) {
+                    DAY_DATE_REGEX.find(day.dayDate)?.value ?: day.dayDate.substringAfter(",").trim()
+                }
                 val isDayToday = dayDateStr == todayString
-                
+
                 val isToday = index == displayIndex && isDayToday && !showingNext
                 val isNext = index == displayIndex && showingNext
-                
-                DayScheduleItem(
-                    day = day, 
-                    isToday = isToday, 
-                    isNext = isNext,
-                    building = building,
-                    refreshTrigger = refreshTrigger,
-                    modifier = Modifier.graphicsLayer(),
-                    onLessonClick = { lesson -> onLessonClick(day.dayDate, lesson) }
-                )
+                val fullDay = fullDaysByDate[day.dayDate] ?: day
+
+                val staggerOrder = kotlin.math.abs(index - displayIndex.coerceAtLeast(0)).coerceAtMost(4)
+
+                StaggeredDayEntrance(
+                    animationKey = scheduleStructureKey,
+                    order = staggerOrder,
+                    skipAnimation = entranceCompleted
+                ) {
+                    DayScheduleItem(
+                        day = day,
+                        fullDay = fullDay,
+                        selectedSubgroup = selectedSubgroup,
+                        isToday = isToday,
+                        isNext = isNext,
+                        building = building,
+                        refreshTrigger = refreshTrigger,
+                        onLessonClick = { lesson -> onLessonClick(day.dayDate, lesson) }
+                    )
+                }
             }
 
             if (bottomSpacerHeight > 0.dp) {
@@ -187,6 +216,50 @@ fun ScheduleList(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StaggeredDayEntrance(
+    animationKey: String,
+    order: Int,
+    skipAnimation: Boolean,
+    content: @Composable () -> Unit
+) {
+    val alpha = remember(animationKey) { Animatable(if (skipAnimation) 1f else 0f) }
+    val offsetY = remember(animationKey) { Animatable(if (skipAnimation) 0f else 28f) }
+
+    LaunchedEffect(animationKey) {
+        if (skipAnimation) {
+            alpha.snapTo(1f)
+            offsetY.snapTo(0f)
+        } else {
+            delay(order * 40L)
+            launch {
+                alpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier.graphicsLayer {
+            this.alpha = alpha.value
+            this.translationY = offsetY.value
+        }
+    ) {
+        content()
     }
 }
 

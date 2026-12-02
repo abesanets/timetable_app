@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -93,12 +94,7 @@ fun HomeScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (state) {
                         "loading" -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(48.dp),
-                                strokeWidth = 4.dp
-                            )
+                            ScheduleSkeletonLoading()
                         }
                         "error" -> {
                             Column(
@@ -159,6 +155,8 @@ fun HomeScreen(
                                 key("${currentSchedule.group}_${currentSchedule.days.size}_${currentSchedule.days.firstOrNull()?.dayDate}") {
                                     ScheduleList(
                                         schedule = currentSchedule,
+                                        fullSchedule = fullSchedule,
+                                        selectedSubgroup = selectedSubgroup,
                                         onLessonClick = { dayDate, lesson ->
                                             val originalLesson = fullSchedule
                                                 ?.days
@@ -378,4 +376,112 @@ fun HomeScreen(
 enum class SheetContent {
     LessonDetails,
     StaffDetails
+}
+
+@Composable
+private fun ScheduleSkeletonLoading() {
+    val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
+    val shimmerProgress by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 1100f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_offset"
+    )
+
+    val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val highlightColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(shimmerProgress, 0f),
+        end = Offset(shimmerProgress + 340f, 180f)
+    )
+
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = statusBarTop + 12.dp,
+                bottom = 96.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        val dayLessonCounts = listOf(4, 3)
+        dayLessonCounts.forEach { count ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(150.dp)
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(shimmerBrush)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(86.dp)
+                            .height(22.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(count) { idx ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(shimmerBrush)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(if (idx % 2 == 0) 0.78f else 0.62f)
+                                            .height(15.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(shimmerBrush)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(64.dp)
+                                            .height(20.dp)
+                                            .clip(CircleShape)
+                                            .background(shimmerBrush)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
