@@ -70,8 +70,10 @@ fun SettingsScreen() {
             ) {
                 // Подгруппа
                 val selectedSubgroup by preferencesManager.selectedSubgroup.collectAsState(initial = 0)
+                val quickSwitchOnlyTwo by preferencesManager.quickSwitchOnlyTwoSubgroups.collectAsState(initial = false)
                 val showOtherSubgroupInDetails by preferencesManager.showOtherSubgroupInDetails.collectAsState(initial = false)
                 var showSubgroupDialog by remember { mutableStateOf(false) }
+                var showQuickSwitchDialog by remember { mutableStateOf(false) }
                 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -102,6 +104,45 @@ fun SettingsScreen() {
                                 text = when (selectedSubgroup) {
                                     0 -> "Все подгруппы"
                                     else -> "$selectedSubgroup подгруппа"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Режим быстрого переключения подгрупп
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showQuickSwitchDialog = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Быстрый переключатель",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (quickSwitchOnlyTwo) {
+                                    "Только 1 и 2 подгруппы"
+                                } else {
+                                    "1, 2 и все подгруппы"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -212,6 +253,48 @@ fun SettingsScreen() {
                     )
                 }
                 
+                if (showQuickSwitchDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showQuickSwitchDialog = false },
+                        title = { Text(text = "Быстрый переключатель") },
+                        text = {
+                            Column {
+                                val options = listOf(
+                                    false to "1, 2 и все подгруппы",
+                                    true to "Только 1 и 2 подгруппы"
+                                )
+
+                                options.forEach { (onlyTwo, label) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                scope.launch {
+                                                    preferencesManager.setQuickSwitchOnlyTwoSubgroups(onlyTwo)
+                                                }
+                                                showQuickSwitchDialog = false
+                                            }
+                                            .padding(vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = (onlyTwo == quickSwitchOnlyTwo),
+                                            onClick = null
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(text = label)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showQuickSwitchDialog = false }) {
+                                Text("Отмена")
+                            }
+                        }
+                    )
+                }
+
                 // Виджет
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

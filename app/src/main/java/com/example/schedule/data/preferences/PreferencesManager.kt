@@ -25,6 +25,7 @@ class PreferencesManager(private val context: Context) {
         private val LAST_GROUP_KEY = stringPreferencesKey("last_group")
         private val LAST_SCHEDULE_KEY = stringPreferencesKey("last_schedule")
         private val SELECTED_SUBGROUP_KEY = intPreferencesKey("selected_subgroup")
+        private val QUICK_SWITCH_TWO_SUBGROUPS_KEY = booleanPreferencesKey("quick_switch_two_subgroups")
         private val SHOW_OTHER_SUBGROUP_IN_DETAILS_KEY = booleanPreferencesKey("show_other_subgroup_in_details")
         private val WIDGET_UPDATE_INTERVAL_KEY = longPreferencesKey("widget_update_interval")
         private val LAST_UPDATE_CHECK_KEY = longPreferencesKey("last_update_check_time")
@@ -51,6 +52,11 @@ class PreferencesManager(private val context: Context) {
     val selectedSubgroup: Flow<Int> = context.dataStore.data
         .map { preferences ->
             preferences[SELECTED_SUBGROUP_KEY] ?: 0
+        }
+
+    val quickSwitchOnlyTwoSubgroups: Flow<Boolean> = context.dataStore.data
+        .map { preferences ->
+            preferences[QUICK_SWITCH_TWO_SUBGROUPS_KEY] ?: false
         }
 
     val showOtherSubgroupInDetails: Flow<Boolean> = context.dataStore.data
@@ -99,6 +105,12 @@ class PreferencesManager(private val context: Context) {
     suspend fun setSelectedSubgroup(subgroup: Int) {
         context.dataStore.edit { preferences ->
             preferences[SELECTED_SUBGROUP_KEY] = subgroup
+        }
+    }
+
+    suspend fun setQuickSwitchOnlyTwoSubgroups(onlyTwo: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[QUICK_SWITCH_TWO_SUBGROUPS_KEY] = onlyTwo
         }
     }
 

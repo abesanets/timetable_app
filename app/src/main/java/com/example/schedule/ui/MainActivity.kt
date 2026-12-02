@@ -99,6 +99,7 @@ fun ScheduleApp() {
     val parser = remember { ScheduleParser() }
     
     val selectedSubgroup by preferencesManager.selectedSubgroup.collectAsState(initial = 0)
+    val quickSwitchOnlyTwo by preferencesManager.quickSwitchOnlyTwoSubgroups.collectAsState(initial = false)
     val showOtherSubgroupInDetails by preferencesManager.showOtherSubgroupInDetails.collectAsState(initial = false)
     
     val filteredSchedule = remember(schedule, selectedSubgroup) {
@@ -145,10 +146,10 @@ fun ScheduleApp() {
     }
 
     LaunchedEffect(selectedSubgroup) {
-        val currentSchedule = schedule ?: return@LaunchedEffect
-        
-        // Update widget
-        scope.launch {
+        if (schedule == null) return@LaunchedEffect
+        // Debounce and offload widget refresh to IO so subgroup transition animations stay smooth
+        kotlinx.coroutines.delay(350)
+        withContext(Dispatchers.IO) {
             try {
                 val manager = androidx.glance.appwidget.GlanceAppWidgetManager(context)
                 val ids = manager.getGlanceIds(ScheduleWidget::class.java)
@@ -225,12 +226,12 @@ fun ScheduleApp() {
     var isSearchFocused by remember { mutableStateOf(false) }
     val isImeVisible = WindowInsets.isImeVisible
 
-    var subgroupBannerText by remember { mutableStateOf<String?>(null) }
-    var subgroupBannerKey by remember { mutableIntStateOf(0) }
-    LaunchedEffect(subgroupBannerKey) {
-        if (subgroupBannerKey > 0) {
-            kotlinx.coroutines.delay(1500)
-            subgroupBannerText = null
+    var showSubgroupSwitcher by remember { mutableStateOf(false) }
+    var subgroupSwitcherKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(subgroupSwitcherKey) {
+        if (subgroupSwitcherKey > 0) {
+            kotlinx.coroutines.delay(2200)
+            showSubgroupSwitcher = false
         }
     }
 
@@ -382,29 +383,43 @@ fun ScheduleApp() {
                 label = "dock_pill_slide"
             )
 
-            // Temporary subgroup switch feedback pill
+            // Interactive segmented subgroup quick switcher pill
             AnimatedVisibility(
-                visible = isHome && subgroupBannerText != null && !(isSearchFocused && showSuggestions && suggestions.isNotEmpty()),
-                enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 2 },
-                exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { it / 2 },
+                visible = isHome && showSubgroupSwitcher && !(isSearchFocused && showSuggestions && suggestions.isNotEmpty()),
+                enter = fadeIn(tween(180)) +
+                    scaleIn(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        initialScale = 0.9f
+                    ) +
+                    slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) { it / 2 },
+                exit = fadeOut(tween(140)) +
+                    scaleOut(tween(140), targetScale = 0.92f) +
+                    slideOutVertically(tween(140)) { it / 2 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 68.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    tonalElevation = 4.dp,
-                    shadowElevation = 6.dp
-                ) {
-                    Text(
-                        text = subgroupBannerText.orEmpty(),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                }
+                SubgroupQuickSwitcherPill(
+                    selectedSubgroup = selectedSubgroup,
+                    onlyTwoSubgroups = quickSwitchOnlyTwo,
+                    onSelectSubgroup = { subgroup ->
+                        if (subgroup != selectedSubgroup) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                preferencesManager.setSelectedSubgroup(subgroup)
+                            }
+                        }
+                        subgroupSwitcherKey++
+                    }
+                )
             }
 
             // Floating Suggestions Card
@@ -585,16 +600,20 @@ fun ScheduleApp() {
                                                     },
                                                     onLongClick = {
                                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        val nextSubgroup = (selectedSubgroup + 1) % 3
+                                                        val nextSubgroup = if (quickSwitchOnlyTwo) {
+                                                            if (selectedSubgroup == 1) 2 else 1
+                                                        } else {
+                                                            when (selectedSubgroup) {
+                                                                1 -> 2
+                                                                2 -> 0
+                                                                else -> 1
+                                                            }
+                                                        }
                                                         scope.launch {
                                                             preferencesManager.setSelectedSubgroup(nextSubgroup)
                                                         }
-                                                        subgroupBannerText = when (nextSubgroup) {
-                                                            1 -> "1 подгруппа"
-                                                            2 -> "2 подгруппа"
-                                                            else -> "Все подгруппы"
-                                                        }
-                                                        subgroupBannerKey++
+                                                        showSubgroupSwitcher = true
+                                                        subgroupSwitcherKey++
                                                     }
                                                 )
                                                 .graphicsLayer {
@@ -603,21 +622,51 @@ fun ScheduleApp() {
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (isLoading) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                                )
-                                            } else {
-                                                Icon(
-                                                    painter = painterResource(
-                                                        if (isSearch) R.drawable.ic_nav_search else R.drawable.ic_nav_refresh
-                                                    ),
-                                                    contentDescription = if (isSearch) "Поиск" else "Обновить",
-                                                    modifier = Modifier.size(18.dp),
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                                )
+                                            val actionIconState = when {
+                                                isLoading -> "loading"
+                                                isSearch -> "search"
+                                                else -> "refresh"
+                                            }
+                                            AnimatedContent(
+                                                targetState = actionIconState,
+                                                transitionSpec = {
+                                                    (fadeIn(tween(180)) + scaleIn(
+                                                        animationSpec = spring(
+                                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                            stiffness = Spring.StiffnessMedium
+                                                        ),
+                                                        initialScale = 0.65f
+                                                    )).togetherWith(
+                                                        fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.65f)
+                                                    )
+                                                },
+                                                label = "dock_action_icon"
+                                            ) { iconState ->
+                                                when (iconState) {
+                                                    "loading" -> {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(18.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                    }
+                                                    "search" -> {
+                                                        Icon(
+                                                            painter = painterResource(R.drawable.ic_nav_search),
+                                                            contentDescription = "Поиск",
+                                                            modifier = Modifier.size(18.dp),
+                                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                    }
+                                                    else -> {
+                                                        Icon(
+                                                            painter = painterResource(R.drawable.ic_nav_refresh),
+                                                            contentDescription = "Обновить",
+                                                            modifier = Modifier.size(18.dp),
+                                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -764,6 +813,92 @@ fun ScheduleApp() {
                     autoUpdateInfo = null
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun SubgroupQuickSwitcherPill(
+    selectedSubgroup: Int,
+    onlyTwoSubgroups: Boolean,
+    onSelectSubgroup: (Int) -> Unit
+) {
+    val options = remember(onlyTwoSubgroups) {
+        if (onlyTwoSubgroups) {
+            listOf(1 to "1 подгр.", 2 to "2 подгр.")
+        } else {
+            listOf(1 to "1", 2 to "2", 0 to "Все")
+        }
+    }
+
+    val segmentWidth = if (onlyTwoSubgroups) 84.dp else 60.dp
+    val segmentHeight = 34.dp
+    val selectedIdx = options.indexOfFirst { it.first == selectedSubgroup }.coerceAtLeast(0)
+
+    val indicatorOffset by animateDpAsState(
+        targetValue = segmentWidth * selectedIdx,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "subgroup_pill_offset"
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(4.dp)
+                .width(segmentWidth * options.size)
+                .height(segmentHeight)
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .size(width = segmentWidth, height = segmentHeight)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                options.forEach { (value, label) ->
+                    val isSelected = value == selectedSubgroup
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(160),
+                        label = "subgroup_label_color_$value"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = segmentWidth, height = segmentHeight)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onSelectSubgroup(value) }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     }
 }
